@@ -149,24 +149,117 @@ body {
   display: grid;
   grid-template-columns: repeat(5, minmax(140px, 1fr));
   gap: 14px;
+  overflow: visible;
 }
 
 .status-card {
+  position: relative;
   padding: 18px;
-  min-height: 120px;
+  min-height: 146px;
+  overflow: visible;
+  z-index: 1;
 }
 
 .status-card.accent {
   background: linear-gradient(135deg, rgba(217, 79, 33, 0.14), rgba(255, 237, 228, 0.92));
 }
 
-.status-label {
-  display: block;
+.status-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-bottom: 8px;
+}
+
+.status-label {
   color: var(--muted);
   font-size: 0.78rem;
   text-transform: uppercase;
   letter-spacing: 0.12em;
+}
+
+.info-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(24, 33, 38, 0.08);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: help;
+  outline: none;
+  border: 0;
+  padding: 0;
+}
+
+.info-chip:hover,
+.info-chip:focus {
+  background: rgba(24, 33, 38, 0.14);
+  color: var(--ink);
+}
+
+.info-chip::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  z-index: 999;
+  left: 50%;
+  top: calc(100% + 12px);
+  transform: translateX(-50%) translateY(-4px);
+  width: min(260px, 70vw);
+  padding: 10px 12px;
+  border: 1px solid rgba(24, 33, 38, 0.12);
+  border-radius: 12px;
+  background: rgba(24, 33, 38, 0.96);
+  color: #f7f1e6;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  text-transform: none;
+  letter-spacing: normal;
+  box-shadow: 0 14px 28px rgba(24, 33, 38, 0.18);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
+}
+
+.info-chip::before {
+  content: "";
+  position: absolute;
+  z-index: 998;
+  left: 50%;
+  top: calc(100% + 6px);
+  width: 10px;
+  height: 10px;
+  background: rgba(24, 33, 38, 0.96);
+  border-left: 1px solid rgba(24, 33, 38, 0.12);
+  border-top: 1px solid rgba(24, 33, 38, 0.12);
+  transform: translateX(-50%) rotate(45deg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
+}
+
+.info-chip:hover::after,
+.info-chip:hover::before,
+.info-chip:focus::after,
+.info-chip:focus::before,
+.info-chip:focus-visible::after,
+.info-chip:focus-visible::before {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+.status-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
 }
 
 .control-row {

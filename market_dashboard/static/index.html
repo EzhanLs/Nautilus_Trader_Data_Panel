@@ -11,10 +11,10 @@
     <header class="hero">
       <div class="hero-copy">
         <p class="eyebrow">NautilusTrader 数据展示层</p>
-        <h1>行情数据可视化看板</h1>
+        <h1>NautilusTrader 行情看板</h1>
         <p class="hero-text">
-          页面同时支持历史样例数据与 NautilusTrader live bridge 两种模式。样例模式用于历史查询和回放，
-          实时模式用于展示通过 NautilusTrader data client 订阅的最新行情与状态。
+          页面同时支持历史样例数据和 NautilusTrader 实时桥接两种模式。历史模式用于查询与回放，
+          实时模式用于展示通过 NautilusTrader data client 或桥接脚本接入的最新行情与状态。
         </p>
       </div>
       <div class="hero-panel">
@@ -94,7 +94,7 @@
             <strong id="modeSummaryTitle">当前是历史样例数据</strong>
           </div>
           <p id="modeSummaryText">
-            这一模式会读取仓库内样例数据，支持加载历史 K 线和手动回放。
+            这一模式会读取仓库内置样例与合成数据，支持查看历史 K 线并进行手动回放。
           </p>
         </div>
         <p class="control-note" id="datasetDescription"></p>
@@ -102,24 +102,69 @@
 
       <section class="status-strip">
         <article class="status-card">
-          <span class="status-label">标的</span>
+          <div class="status-head">
+            <span class="status-label">标的</span>
+            <button
+              type="button"
+              class="info-chip"
+              aria-label="标的说明"
+              data-tooltip="当前展示的数据标识，通常写成“品种.场所代码”，例如 EURUSD.SIM。"
+            >?</button>
+          </div>
           <strong id="instrumentValue">-</strong>
+          <p class="status-note" id="instrumentNote">标的是当前数据对应的完整识别码。</p>
         </article>
         <article class="status-card">
-          <span class="status-label">Venue</span>
+          <div class="status-head">
+            <span class="status-label">交易场所</span>
+            <button
+              type="button"
+              class="info-chip"
+              aria-label="交易场所说明"
+              data-tooltip="这里显示交易所或运行环境代码。SIM 表示模拟环境，不是真实交易所。"
+            >?</button>
+          </div>
           <strong id="venueValue">-</strong>
+          <p class="status-note" id="venueNote">交易场所说明这份数据来自哪里。</p>
         </article>
         <article class="status-card">
-          <span class="status-label">数据来源</span>
+          <div class="status-head">
+            <span class="status-label">数据来源</span>
+            <button
+              type="button"
+              class="info-chip"
+              aria-label="数据来源说明"
+              data-tooltip="区分这批数据来自仓库样例、本地 NT Catalog，还是 NT 实时桥接；后面的词表示原始数据类型。"
+            >?</button>
+          </div>
           <strong id="sourceValue">-</strong>
+          <p class="status-note" id="sourceNote">这里会说明数据从哪里来、原始类型是什么。</p>
         </article>
         <article class="status-card">
-          <span class="status-label">数据规模</span>
+          <div class="status-head">
+            <span class="status-label">数据规模</span>
+            <button
+              type="button"
+              class="info-chip"
+              aria-label="数据规模说明"
+              data-tooltip="前面的数字是当前图表展示条数，后面的数字是当前数据集的原始总量。"
+            >?</button>
+          </div>
           <strong id="rowsValue">-</strong>
+          <p class="status-note" id="rowsNote">用于区分当前可见数据和底层总数据量。</p>
         </article>
         <article class="status-card accent">
-          <span class="status-label">流状态</span>
+          <div class="status-head">
+            <span class="status-label">流状态</span>
+            <button
+              type="button"
+              class="info-chip"
+              aria-label="流状态说明"
+              data-tooltip="表示当前是空闲、回放中、连接中，还是已经收到实时数据。"
+            >?</button>
+          </div>
           <strong id="replayState">空闲</strong>
+          <p class="status-note" id="replayNote">状态会随回放或实时连接过程实时更新。</p>
         </article>
       </section>
 
@@ -143,7 +188,7 @@
           </div>
         </div>
         <p class="interaction-hint" id="interactionHint">
-          滚轮缩放显示条数，按住鼠标左右拖动可平移图表。样例模式支持历史回放，实时模式支持 WebSocket 推送。
+          滚轮可缩放显示条数，按住鼠标左键拖动可平移图表。样例模式支持历史回放，实时模式支持 WebSocket 推送。
         </p>
       </section>
 

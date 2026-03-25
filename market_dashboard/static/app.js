@@ -93,6 +93,7 @@ function translateSourceKind(value) {
   const mapping = {
     "repository-sample": "仓库样例",
     synthetic: "合成数据",
+    "nt-catalog": "本地 NT Catalog",
     "nt-live": "NT 实时流",
   };
   return mapping[value] || value;
@@ -108,13 +109,15 @@ function translateServiceStatus(value) {
 function translateFeedMode(value) {
   const mapping = {
     "historical-api-with-replay": "历史查询 + WebSocket 回放",
+    "historical-api-with-replay-and-nt-catalog": "历史查询 + 回放 + NT Catalog",
   };
   return mapping[value] || value;
 }
 
 function translateEngineStatus(value) {
   const mapping = {
-    "adapter-only": "仅适配层",
+    "adapter-only": "适配器模式",
+    "catalog-adapter": "Catalog 适配器",
   };
   return mapping[value] || value;
 }
@@ -123,20 +126,280 @@ function translateStreamState(value) {
   const mapping = {
     idle: "空闲",
     historical: "历史数据",
-    live: "实时流",
-    running: "实时中",
-    streaming: "回放中",
+    live: "实时数据",
+    running: "运行中",
+    streaming: "流式推送中",
     connecting: "连接中",
     starting: "启动中",
+    waiting: "等待数据",
+    pending: "准备中",
     subscribed: "已订阅",
     started: "已开始",
     completed: "已完成",
-    closed: "已断开",
+    closed: "已关闭",
     stopped: "已停止",
     disabled: "未启用",
-    error: "连接失败",
+    error: "连接异常",
+    "sample-ready": "样例数据就绪",
+    "nt-catalog-ready": "NT Catalog 就绪",
   };
   return mapping[value] || value;
+}
+
+function translateEventType(value) {
+  const mapping = {
+    status: "状态",
+    quote: "报价",
+    trade: "成交",
+    bar: "K 线",
+    instrument_status: "标的状态",
+    snapshot: "快照",
+  };
+  return mapping[value] || value;
+}
+
+function translateProvider(value) {
+  const mapping = {
+    "nt-runtime": "NT 运行时",
+    "nt-file-bridge": "NT 文件桥",
+    "demo-live-feed": "本地演示流",
+    "binance-bridge": "Binance 桥接",
+  };
+  return mapping[value] || value;
+}
+
+function translateSide(value) {
+  const raw = String(value || "").toLowerCase();
+  const mapping = {
+    buy: "买",
+    sell: "卖",
+    buyer: "买方",
+    seller: "卖方",
+    bid: "买盘",
+    ask: "卖盘",
+  };
+  return mapping[raw] || value;
+}
+
+function translatePreviewColumn(value) {
+  const mapping = {
+    type: "事件类型",
+    time: "时间",
+    epoch_ms: "时间戳(ms)",
+    instrument_id: "标的",
+    provider: "来源",
+    phase: "阶段",
+    message: "消息",
+    error: "错误",
+    bid: "买价",
+    ask: "卖价",
+    mid: "中间价",
+    spread: "价差",
+    bid_size: "买量",
+    ask_size: "卖量",
+    price: "成交价",
+    amount: "成交量",
+    side: "方向",
+    open: "开",
+    high: "高",
+    low: "低",
+    close: "收",
+    volume: "量",
+    action: "动作",
+    detail: "详情",
+    connection_status: "连接状态",
+    market_status: "市场状态",
+  };
+  return mapping[value] || value;
+}
+
+function translateDatasetLabel(value) {
+  if (!value) {
+    return "-";
+  }
+
+  const directMapping = {
+    "EUR/USD æœŸè´§ 1 åˆ†é’Ÿ / K çº¿": "EUR/USD 期货 1 分钟",
+    "AUD/USD TrueFX / Quotes": "AUD/USD TrueFX 报价",
+    "Synthetic EUR/USD / Quickstart": "EUR/USD 合成样例",
+  };
+
+  if (directMapping[value]) {
+    return directMapping[value];
+  }
+
+  return String(value)
+    .replace(/ NT Catalog Bars$/u, " NT Catalog K线")
+    .replace(/ NT Catalog Quotes$/u, " NT Catalog 报价")
+    .replace(/ NT Catalog Trades$/u, " NT Catalog 成交")
+    .replace(/ Live$/u, " 实时流");
+}
+
+function translateDatasetDescription(value) {
+  if (!value) {
+    return "";
+  }
+
+  const directMapping = {
+    "ä»“åº“å†…ç½®çš„ CME EUR/USD æœŸè´§ 1 åˆ†é’Ÿ bars æ ·ä¾‹ã€‚": "仓库内置的 CME EUR/USD 期货 1 分钟 K 线样例。",
+    "ä»“åº“å†…ç½®çš„ AUD/USD quote ticks æ ·ä¾‹ã€‚": "仓库内置的 AUD/USD 报价逐笔样例。",
+    "quickstart é£Žæ ¼çš„ synthetic 1 åˆ†é’Ÿ barsã€‚": "Quickstart 风格的 EUR/USD 合成 1 分钟 K 线。",
+  };
+
+  if (directMapping[value]) {
+    return directMapping[value];
+  }
+
+  return String(value)
+    .replace(/^Local NautilusTrader catalog data from /u, "本地 NautilusTrader Catalog 数据，来源目录 ")
+    .replace(/^NT runtime live bridge output\.$/u, "来自 NT 运行时实时桥接的输出。")
+    .replace(/^Streaming events tailed from /u, "从事件文件持续追尾读取的实时流：")
+    .replace(/^æœ¬åœ° NautilusTrader catalog æ•°æ®ï¼Œæ¥æºç›®å½• /u, "本地 NautilusTrader Catalog 数据，来源目录 ");
+}
+
+function translateVenueValue(value) {
+  const raw = String(value || "").toUpperCase();
+  const mapping = {
+    SIM: "SIM（模拟环境）",
+    BINANCE: "BINANCE（币安）",
+    TRUEFX: "TRUEFX（报价源）",
+    XCME: "XCME（芝商所代码）",
+  };
+  return mapping[raw] || value || "-";
+}
+
+function describeInstrument(instrument, venue) {
+  if (!instrument) {
+    return "这里显示当前数据对应的完整识别码。";
+  }
+
+  if (instrument.includes(".")) {
+    const parts = instrument.split(".");
+    const suffix = parts[parts.length - 1];
+    if (suffix === "SIM" || String(venue || "").toUpperCase() === "SIM") {
+      return `格式是“品种.场所代码”；这里的 ${suffix} 表示模拟环境。`;
+    }
+    return `格式是“品种.场所代码”；最后一段 ${suffix} 表示所属交易场所或环境。`;
+  }
+
+  return "这是当前数据的标的代码。";
+}
+
+function describeVenue(venue) {
+  const raw = String(venue || "").toUpperCase();
+  if (!raw) {
+    return "这里显示交易所名称或运行环境代码。";
+  }
+  if (raw === "SIM") {
+    return "SIM 表示模拟环境，用来演示或回测，不是真实交易所。";
+  }
+  if (raw === "BINANCE") {
+    return "BINANCE 表示这份数据来自币安相关市场。";
+  }
+  if (raw === "TRUEFX") {
+    return "TRUEFX 表示这份数据来自外汇报价源 TrueFX。";
+  }
+  if (raw === "XCME") {
+    return "XCME 是 CME 相关市场代码，用于标识期货交易场所。";
+  }
+  return `${raw} 是当前数据使用的交易场所或环境代码。`;
+}
+
+function describeSource(dataset) {
+  const source = translateSourceKind(dataset.source_kind);
+  const native = translateNativeKind(dataset.native_kind);
+
+  if (dataset.source_kind === "repository-sample") {
+    return `当前使用仓库内置样例，原始数据类型是${native}。`;
+  }
+  if (dataset.source_kind === "synthetic") {
+    return `当前使用本地生成的合成数据，原始数据类型是${native}。`;
+  }
+  if (dataset.source_kind === "nt-catalog") {
+    return `当前读取本地 NT Catalog，原始数据类型是${native}。`;
+  }
+  if (dataset.source_kind === "nt-live") {
+    return `当前通过 NT 实时桥接接收数据，原始数据类型是${native}。`;
+  }
+  return `当前来源是${source}，原始数据类型是${native}。`;
+}
+
+function describeRows(chartRows, rawRows) {
+  if (!rawRows && !chartRows) {
+    return "这里会显示当前图表条数与底层原始数据总量。";
+  }
+  return `当前图表展示 ${chartRows} 条，底层原始数据共 ${rawRows} 条。`;
+}
+
+function describeReplayState(stateText) {
+  const text = String(stateText || "");
+
+  if (text.includes("连接中")) {
+    return "前端正在等待实时连接建立。";
+  }
+  if (text.includes("流式") || text.includes("已连接") || text.includes("实时")) {
+    return "实时数据已经接入，图表会随着新事件继续刷新。";
+  }
+  if (text.includes("回放") || text.includes("已开始") || text.includes("运行中")) {
+    return "历史数据正在按当前速度逐条推送到图表。";
+  }
+  if (text.includes("等待")) {
+    return "连接已建立，但后端暂时还没有收到新的数据事件。";
+  }
+  if (text.includes("准备") || text.includes("启动")) {
+    return "系统正在初始化当前的数据流或回放任务。";
+  }
+  if (text.includes("异常")) {
+    return "连接或数据推送出现异常，需要检查后端或桥接脚本。";
+  }
+  if (text.includes("已停止") || text.includes("已关闭")) {
+    return "当前数据流已经结束，不会继续推送新数据。";
+  }
+  return "这里显示当前回放或实时连接的运行状态。";
+}
+
+function setReplayState(stateText) {
+  setText("replayState", stateText);
+  setText("replayNote", describeReplayState(stateText));
+}
+
+function updateStatusCards(payload) {
+  const { dataset, status, summary } = payload;
+  const rawRows = dataset.rows ?? summary.chart_rows;
+  const stateText = translateStreamState(status.connection_status || status.market_status || "idle");
+  setText("instrumentValue", dataset.instrument || "-");
+  setText("instrumentNote", describeInstrument(dataset.instrument, dataset.venue));
+  setText("venueValue", translateVenueValue(dataset.venue));
+  setText("venueNote", describeVenue(dataset.venue));
+  setText("sourceValue", `${translateSourceKind(dataset.source_kind)} / ${translateNativeKind(dataset.native_kind)}`);
+  setText("sourceNote", describeSource(dataset));
+  setText("rowsValue", `${summary.chart_rows} 条图表 / ${rawRows} 条原始数据`);
+  setText("rowsNote", describeRows(summary.chart_rows, rawRows));
+  setReplayState(stateText);
+}
+
+function formatPreviewValue(column, value) {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+
+  if (column === "type") {
+    return translateEventType(value);
+  }
+
+  if (column === "provider") {
+    return translateProvider(value);
+  }
+
+  if (column === "phase" || column === "connection_status" || column === "market_status") {
+    return translateStreamState(value);
+  }
+
+  if (column === "side") {
+    return translateSide(value);
+  }
+
+  return value;
 }
 
 async function fetchJson(url) {
@@ -154,7 +417,7 @@ function populateDatasets(datasets) {
   historical.forEach((dataset) => {
     const option = document.createElement("option");
     option.value = dataset.dataset_id;
-    option.textContent = `${dataset.label} / ${translateNativeKind(dataset.native_kind)}`;
+    option.textContent = `${translateDatasetLabel(dataset.label)} / ${translateNativeKind(dataset.native_kind)}`;
     datasetSelect.appendChild(option);
   });
 }
@@ -173,7 +436,7 @@ function renderPreview(rows) {
   const headRow = document.createElement("tr");
   columns.forEach((column) => {
     const th = document.createElement("th");
-    th.textContent = column;
+    th.textContent = translatePreviewColumn(column);
     headRow.appendChild(th);
   });
   head.appendChild(headRow);
@@ -182,7 +445,7 @@ function renderPreview(rows) {
     const tr = document.createElement("tr");
     columns.forEach((column) => {
       const td = document.createElement("td");
-      td.textContent = row[column];
+      td.textContent = formatPreviewValue(column, row[column]);
       tr.appendChild(td);
     });
     body.appendChild(tr);
@@ -356,22 +619,22 @@ function updateModeSummary() {
   if (state.viewMode === "live") {
     modeSummaryTag.textContent = "实时模式";
     modeSummaryTitle.textContent = state.liveEnabled
-      ? (state.liveConnected ? "当前正在接收实时流" : "当前是实时流模式")
-      : "实时模式尚未启用";
+      ? (state.liveConnected ? "当前已连接 NT 实时行情" : "当前正在等待连接 NT 实时流")
+      : "实时模式未启用";
 
     if (!state.liveEnabled) {
-      modeSummaryText.textContent = "这部分骨架已经接好，但当前没有开启实时数据源，所以页面只能使用历史样例模式。";
+      modeSummaryText.textContent = "后端未开启实时桥接，页面当前只能展示历史样例数据。要使用实时流，请先启动 NT bridge 或演示流，并设置对应环境变量。";
     } else if (state.liveConnected) {
-      modeSummaryText.textContent = "页面已经连接到后端实时流，图表会随着 NautilusTrader bridge 推送的新数据持续更新。";
+      modeSummaryText.textContent = "页面已通过 WebSocket 接收 NautilusTrader bridge 推送的最新事件，图表和事件表会随着新数据持续刷新。";
     } else {
-      modeSummaryText.textContent = "你现在处在实时模式。点击“连接实时流”后，页面会开始接收 NautilusTrader bridge 推送的数据。";
+      modeSummaryText.textContent = "实时模式会先拉取最新快照，再持续订阅 NautilusTrader bridge 的实时事件流。若长时间无数据，请检查 bridge 是否已启动并持续写入事件文件。";
     }
     return;
   }
 
   modeSummaryTag.textContent = "样例模式";
   modeSummaryTitle.textContent = "当前是历史样例数据";
-  modeSummaryText.textContent = "这一模式读取仓库内置样例和 synthetic 数据，适合演示图表、缩放和平移，以及历史回放。";
+  modeSummaryText.textContent = "这一模式会读取仓库样例、合成数据和 NT Catalog 中的历史数据，支持查看历史 K 线并手动回放。";
 }
 
 function syncModeUi() {
@@ -379,17 +642,17 @@ function syncModeUi() {
   datasetSelect.disabled = liveMode;
   intervalSelect.disabled = liveMode;
   replaySpeedSelect.disabled = liveMode;
-  speedControlLabel.textContent = liveMode ? "实时流说明" : "回放速度";
+  speedControlLabel.textContent = liveMode ? "实时状态" : "回放速度";
   replayButton.textContent = liveMode ? "连接实时流" : "开始回放";
   interactionHint.textContent = liveMode
-    ? "实时模式从 NautilusTrader bridge 接收 WebSocket 推送，停止按钮只会断开当前页面的订阅，不会停止后台 bridge。"
-    : "滚轮缩放显示条数，按住鼠标左右拖动可平移图表。样例模式支持历史回放。";
+    ? "实时模式通过 NautilusTrader bridge 的 WebSocket 推送刷新图表。若页面长时间没有变化，请检查桥接脚本、事件文件和订阅状态。"
+    : "滚轮可缩放显示条数，按住鼠标左键拖动可平移图表。样例模式下可反复回放同一批历史数据。";
 
   if (liveMode) {
-    setText("metricLabelPrimary", "实时消息");
+    setText("metricLabelPrimary", "实时消息数");
     setText("metricLabelSecondary", "连接状态");
-    setText("metricLabelTertiary", "推送方式");
-    setText("renderStrategyValue", "NT WebSocket 推送");
+    setText("metricLabelTertiary", "数据来源");
+    setText("renderStrategyValue", "NT 事件推送");
     replayButton.disabled = !state.liveEnabled;
   } else {
     setText("metricLabelPrimary", "回放进度");
@@ -415,13 +678,9 @@ function updateLiveMetrics(phaseText = null) {
 function updateView(payload) {
   const { dataset, status } = payload;
   state.previewRows = payload.preview || [];
-  setText("instrumentValue", dataset.instrument);
-  setText("venueValue", dataset.venue);
-  setText("sourceValue", `${translateSourceKind(dataset.source_kind)} / ${translateNativeKind(dataset.native_kind)}`);
-  setText("rowsValue", `${payload.summary.chart_rows} 条图表 / ${dataset.rows ?? payload.summary.chart_rows} 条数据`);
-  setText("datasetDescription", dataset.description || "");
-  setText("chartTitle", dataset.label);
-  setText("replayState", translateStreamState(status.connection_status || status.market_status || "idle"));
+  updateStatusCards(payload);
+  setText("datasetDescription", translateDatasetDescription(dataset.description));
+  setText("chartTitle", translateDatasetLabel(dataset.label));
   renderPreview(state.previewRows);
   updateChartSummary();
   queueChartDraw();
@@ -450,11 +709,11 @@ function stopReplay(stateText = "空闲") {
 
   stopButton.disabled = true;
   replayButton.disabled = false;
-  setText("replayState", stateText);
+  setReplayState(stateText);
   updateModeSummary();
 }
 
-function disconnectLiveStream(stateText = "已断开") {
+function disconnectLiveStream(stateText = "已关闭") {
   state.closeState = stateText;
   state.liveConnected = false;
   if (state.liveSocket) {
@@ -463,7 +722,7 @@ function disconnectLiveStream(stateText = "已断开") {
   }
   stopButton.disabled = true;
   syncModeUi();
-  setText("replayState", stateText);
+  setReplayState(stateText);
   updateLiveMetrics(stateText);
   updateModeSummary();
 }
@@ -519,15 +778,15 @@ async function loadCurrentMode() {
       connectLiveStream();
     }
     return;
-  } else {
-    await loadHistoricalSeries();
   }
+
+  await loadHistoricalSeries();
   syncModeUi();
 }
 
 function startReplay() {
   stopAllStreams("空闲");
-  stopReplay("连接中");
+  stopReplay("启动中");
   state.selectedDataset = datasetSelect.value;
   state.interval = intervalSelect.value;
   state.limit = clamp(Number(limitInput.value) || 240, 40, 500);
@@ -544,7 +803,7 @@ function startReplay() {
 
   replayButton.disabled = true;
   stopButton.disabled = false;
-  setText("replayState", "连接中");
+  setReplayState("启动中");
   updateModeSummary();
 
   const url = new URL(`/ws/replay/${state.selectedDataset}`, window.location.origin);
@@ -577,7 +836,7 @@ function startReplay() {
         updateModeSummary();
       }
 
-      setText("replayState", translateStreamState(phase));
+      setReplayState(translateStreamState(phase));
       return;
     }
 
@@ -590,17 +849,17 @@ function startReplay() {
   };
 
   state.replaySocket.onerror = () => {
-    stopReplay("连接失败");
+    stopReplay("连接异常");
   };
 
   state.replaySocket.onclose = () => {
-    const nextState = state.closeState || (state.replayActive ? "已断开" : document.getElementById("replayState").textContent);
+    const nextState = state.closeState || (state.replayActive ? "已关闭" : document.getElementById("replayState").textContent);
     state.replaySocket = null;
     state.replayActive = false;
     state.closeState = null;
     stopButton.disabled = true;
     replayButton.disabled = false;
-    setText("replayState", nextState);
+    setReplayState(nextState);
     updateModeSummary();
   };
 }
@@ -616,7 +875,7 @@ function handleLiveEvent(type, payload) {
 
   if (type === "status") {
     const phase = payload.phase || payload.connection_status || "idle";
-    setText("replayState", translateStreamState(phase));
+    setReplayState(translateStreamState(phase));
     updateLiveMetrics(translateStreamState(phase));
     return;
   }
@@ -633,21 +892,21 @@ function handleLiveEvent(type, payload) {
   prependPreviewRow({ type, ...payload });
 
   if (type === "instrument_status" && payload.action) {
-    setText("replayState", payload.action);
+    setReplayState(payload.action);
     updateLiveMetrics(payload.action);
   }
 }
 
 function connectLiveStream() {
   if (!state.liveEnabled) {
-    setText("replayState", "未启用");
+    setReplayState("未启用");
     return;
   }
 
   stopAllStreams("空闲");
-  disconnectLiveStream("连接中");
+  disconnectLiveStream("启动中");
   stopButton.disabled = false;
-  setText("replayState", "连接中");
+  setReplayState("连接中");
   updateLiveMetrics("连接中");
   updateModeSummary();
 
@@ -670,17 +929,17 @@ function connectLiveStream() {
   };
 
   state.liveSocket.onerror = () => {
-    disconnectLiveStream("连接失败");
+    disconnectLiveStream("连接异常");
   };
 
   state.liveSocket.onclose = () => {
-    const nextState = state.closeState || (state.liveConnected ? "已断开" : document.getElementById("replayState").textContent);
+    const nextState = state.closeState || (state.liveConnected ? "已关闭" : document.getElementById("replayState").textContent);
     state.liveSocket = null;
     state.liveConnected = false;
     state.closeState = null;
     stopButton.disabled = true;
     syncModeUi();
-    setText("replayState", nextState);
+    setReplayState(nextState);
     updateLiveMetrics(nextState);
     updateModeSummary();
   };
@@ -798,5 +1057,5 @@ window.addEventListener("resize", queueChartDraw);
 init().catch((error) => {
   console.error(error);
   setText("chartTitle", "加载数据失败");
-  setText("replayState", "连接失败");
+  setReplayState("连接异常");
 });

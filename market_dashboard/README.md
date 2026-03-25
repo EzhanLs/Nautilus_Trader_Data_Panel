@@ -1,5 +1,9 @@
 # NautilusTrader Market Dashboard
 
+接口说明文档：
+
+- [接口文档](D:/NautilusTrader/market_dashboard/docs/接口文档.md)
+
 这个 dashboard 现在有两条数据链路：
 
 - Historical mode: 读取仓库样例数据、synthetic 数据、以及本机已有的 NautilusTrader catalog。
