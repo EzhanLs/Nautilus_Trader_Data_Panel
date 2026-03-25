@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NautilusTrader 行情看板</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">NautilusTrader 数据展示层</p>
+        <h1>行情数据可视化看板</h1>
+        <p class="hero-text">
+          页面同时支持历史样例数据与 NautilusTrader live bridge 两种模式。样例模式用于历史查询和回放，
+          实时模式用于展示通过 NautilusTrader data client 订阅的最新行情与状态。
+        </p>
+      </div>
+      <div class="hero-panel">
+        <div class="metric">
+          <span class="metric-label">服务状态</span>
+          <span class="metric-value" id="serviceStatus">加载中</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">数据模式</span>
+          <span class="metric-value" id="feedMode">加载中</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">引擎状态</span>
+          <span class="metric-value" id="engineStatus">加载中</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="content-grid">
+      <section class="control-card">
+        <div class="control-row">
+          <label for="viewModeSelect">视图模式</label>
+          <select id="viewModeSelect">
+            <option value="sample">样例 / 回放</option>
+            <option value="live">NT 实时流</option>
+          </select>
+        </div>
+        <div class="control-row">
+          <label for="datasetSelect">数据集</label>
+          <select id="datasetSelect"></select>
+        </div>
+        <div class="control-row">
+          <label for="intervalSelect">聚合周期</label>
+          <select id="intervalSelect">
+            <option value="1min">1 分钟</option>
+            <option value="5min">5 分钟</option>
+            <option value="15min">15 分钟</option>
+            <option value="1h">1 小时</option>
+          </select>
+        </div>
+        <div class="control-row">
+          <label for="limitInput">图表显示条数</label>
+          <input id="limitInput" type="number" min="40" max="500" step="20" value="240">
+        </div>
+        <div class="control-row">
+          <label for="replaySpeedSelect" id="speedControlLabel">回放速度</label>
+          <select id="replaySpeedSelect">
+            <option value="60">极速 / 60 ms</option>
+            <option value="120">快速 / 120 ms</option>
+            <option value="180" selected>标准 / 180 ms</option>
+            <option value="320">慢速 / 320 ms</option>
+            <option value="600">演示 / 600 ms</option>
+          </select>
+        </div>
+        <div class="button-row">
+          <button id="loadButton" class="solid">加载数据</button>
+          <button id="replayButton" class="ghost">开始回放</button>
+          <button id="stopButton" class="ghost subtle" disabled>停止</button>
+        </div>
+        <div class="replay-meta">
+          <article class="replay-meta-card">
+            <span id="metricLabelPrimary">回放进度</span>
+            <strong id="replayProgress">0 / 0</strong>
+          </article>
+          <article class="replay-meta-card">
+            <span id="metricLabelSecondary">发送频率</span>
+            <strong id="replayDelayValue">180 ms/条</strong>
+          </article>
+          <article class="replay-meta-card">
+            <span id="metricLabelTertiary">渲染策略</span>
+            <strong id="renderStrategyValue">按帧批量刷新</strong>
+          </article>
+        </div>
+        <div class="mode-summary">
+          <div class="mode-summary-head">
+            <span class="mode-summary-tag" id="modeSummaryTag">样例模式</span>
+            <strong id="modeSummaryTitle">当前是历史样例数据</strong>
+          </div>
+          <p id="modeSummaryText">
+            这一模式会读取仓库内样例数据，支持加载历史 K 线和手动回放。
+          </p>
+        </div>
+        <p class="control-note" id="datasetDescription"></p>
+      </section>
+
+      <section class="status-strip">
+        <article class="status-card">
+          <span class="status-label">标的</span>
+          <strong id="instrumentValue">-</strong>
+        </article>
+        <article class="status-card">
+          <span class="status-label">Venue</span>
+          <strong id="venueValue">-</strong>
+        </article>
+        <article class="status-card">
+          <span class="status-label">数据来源</span>
+          <strong id="sourceValue">-</strong>
+        </article>
+        <article class="status-card">
+          <span class="status-label">数据规模</span>
+          <strong id="rowsValue">-</strong>
+        </article>
+        <article class="status-card accent">
+          <span class="status-label">流状态</span>
+          <strong id="replayState">空闲</strong>
+        </article>
+      </section>
+
+      <section class="chart-card">
+        <div class="chart-header">
+          <div>
+            <p class="eyebrow">K 线图</p>
+            <h2 id="chartTitle">等待加载数据</h2>
+          </div>
+          <div class="summary-stack">
+            <span id="summaryPriceRange">价格范围 -</span>
+            <span id="summaryVolume">累计成交量 0</span>
+          </div>
+        </div>
+        <div class="chart-stack">
+          <div class="chart-frame price-frame">
+            <canvas id="priceCanvas"></canvas>
+          </div>
+          <div class="chart-frame volume-frame">
+            <canvas id="volumeCanvas"></canvas>
+          </div>
+        </div>
+        <p class="interaction-hint" id="interactionHint">
+          滚轮缩放显示条数，按住鼠标左右拖动可平移图表。样例模式支持历史回放，实时模式支持 WebSocket 推送。
+        </p>
+      </section>
+
+      <section class="preview-card">
+        <div class="preview-header">
+          <p class="eyebrow">事件预览</p>
+          <h2>数据明细</h2>
+        </div>
+        <div class="preview-table-wrap">
+          <table>
+            <thead id="previewHead"></thead>
+            <tbody id="previewBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

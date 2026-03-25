@@ -1,0 +1,802 @@
+const state = {
+  datasets: [],
+  selectedDataset: null,
+  interval: "1min",
+  limit: 240,
+  replayDelayMs: 180,
+  viewMode: "sample",
+  liveAvailable: false,
+  liveEnabled: false,
+  candles: [],
+  previewRows: [],
+  replaySocket: null,
+  liveSocket: null,
+  replayActive: false,
+  liveConnected: false,
+  closeState: null,
+  replayRowsTotal: 0,
+  replayRowsReceived: 0,
+  liveMessagesTotal: 0,
+  pendingBars: [],
+  viewStart: 0,
+  drawFrameId: 0,
+};
+
+const canvasCache = new WeakMap();
+
+const priceCanvas = document.getElementById("priceCanvas");
+const volumeCanvas = document.getElementById("volumeCanvas");
+const viewModeSelect = document.getElementById("viewModeSelect");
+const datasetSelect = document.getElementById("datasetSelect");
+const intervalSelect = document.getElementById("intervalSelect");
+const limitInput = document.getElementById("limitInput");
+const replaySpeedSelect = document.getElementById("replaySpeedSelect");
+const speedControlLabel = document.getElementById("speedControlLabel");
+const loadButton = document.getElementById("loadButton");
+const replayButton = document.getElementById("replayButton");
+const stopButton = document.getElementById("stopButton");
+const interactionHint = document.getElementById("interactionHint");
+const modeSummaryTag = document.getElementById("modeSummaryTag");
+const modeSummaryTitle = document.getElementById("modeSummaryTitle");
+const modeSummaryText = document.getElementById("modeSummaryText");
+
+function withDevicePixels(canvas) {
+  const ratio = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(1, Math.floor(rect.width));
+  const height = Math.max(1, Math.floor(rect.height));
+  const pixelWidth = Math.max(1, Math.floor(width * ratio));
+  const pixelHeight = Math.max(1, Math.floor(height * ratio));
+  const cached = canvasCache.get(canvas);
+
+  if (
+    !cached ||
+    cached.pixelWidth !== pixelWidth ||
+    cached.pixelHeight !== pixelHeight ||
+    cached.ratio !== ratio
+  ) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    canvasCache.set(canvas, { ctx, width, height, pixelWidth, pixelHeight, ratio });
+    return { ctx, width, height };
+  }
+
+  return { ctx: cached.ctx, width, height };
+}
+
+function clamp(value, minimum, maximum) {
+  return Math.max(minimum, Math.min(maximum, value));
+}
+
+function formatCompact(value, digits = 2) {
+  return Number(value).toLocaleString(undefined, {
+    maximumFractionDigits: digits,
+  });
+}
+
+function setText(id, value) {
+  document.getElementById(id).textContent = value;
+}
+
+function translateNativeKind(value) {
+  const mapping = {
+    bars: "K 线",
+    quotes: "报价",
+    trades: "成交",
+  };
+  return mapping[value] || value;
+}
+
+function translateSourceKind(value) {
+  const mapping = {
+    "repository-sample": "仓库样例",
+    synthetic: "合成数据",
+    "nt-live": "NT 实时流",
+  };
+  return mapping[value] || value;
+}
+
+function translateServiceStatus(value) {
+  const mapping = {
+    ready: "就绪",
+  };
+  return mapping[value] || value;
+}
+
+function translateFeedMode(value) {
+  const mapping = {
+    "historical-api-with-replay": "历史查询 + WebSocket 回放",
+  };
+  return mapping[value] || value;
+}
+
+function translateEngineStatus(value) {
+  const mapping = {
+    "adapter-only": "仅适配层",
+  };
+  return mapping[value] || value;
+}
+
+function translateStreamState(value) {
+  const mapping = {
+    idle: "空闲",
+    historical: "历史数据",
+    live: "实时流",
+    running: "实时中",
+    streaming: "回放中",
+    connecting: "连接中",
+    starting: "启动中",
+    subscribed: "已订阅",
+    started: "已开始",
+    completed: "已完成",
+    closed: "已断开",
+    stopped: "已停止",
+    disabled: "未启用",
+    error: "连接失败",
+  };
+  return mapping[value] || value;
+}
+
+async function fetchJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Request failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+function populateDatasets(datasets) {
+  const historical = datasets.filter((dataset) => dataset.source_kind !== "nt-live");
+  datasetSelect.innerHTML = "";
+
+  historical.forEach((dataset) => {
+    const option = document.createElement("option");
+    option.value = dataset.dataset_id;
+    option.textContent = `${dataset.label} / ${translateNativeKind(dataset.native_kind)}`;
+    datasetSelect.appendChild(option);
+  });
+}
+
+function renderPreview(rows) {
+  const head = document.getElementById("previewHead");
+  const body = document.getElementById("previewBody");
+  head.innerHTML = "";
+  body.innerHTML = "";
+
+  if (!rows.length) {
+    return;
+  }
+
+  const columns = Object.keys(rows[0]);
+  const headRow = document.createElement("tr");
+  columns.forEach((column) => {
+    const th = document.createElement("th");
+    th.textContent = column;
+    headRow.appendChild(th);
+  });
+  head.appendChild(headRow);
+
+  rows.forEach((row) => {
+    const tr = document.createElement("tr");
+    columns.forEach((column) => {
+      const td = document.createElement("td");
+      td.textContent = row[column];
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  });
+}
+
+function prependPreviewRow(row) {
+  state.previewRows = [row, ...state.previewRows].slice(0, 20);
+  renderPreview(state.previewRows);
+}
+
+function drawGrid(ctx, width, height, padding, rows = 5, cols = 6) {
+  ctx.strokeStyle = "rgba(24, 33, 38, 0.08)";
+  ctx.lineWidth = 1;
+
+  for (let row = 0; row <= rows; row += 1) {
+    const y = padding.top + ((height - padding.top - padding.bottom) / rows) * row;
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(width - padding.right, y);
+    ctx.stroke();
+  }
+
+  for (let col = 0; col <= cols; col += 1) {
+    const x = padding.left + ((width - padding.left - padding.right) / cols) * col;
+    ctx.beginPath();
+    ctx.moveTo(x, padding.top);
+    ctx.lineTo(x, height - padding.bottom);
+    ctx.stroke();
+  }
+}
+
+function drawScaleLabels(ctx, minPrice, maxPrice, width, height, padding) {
+  ctx.fillStyle = "#5b656a";
+  ctx.font = '12px "Bahnschrift", sans-serif';
+  ctx.textAlign = "right";
+  const rows = 4;
+
+  for (let row = 0; row <= rows; row += 1) {
+    const y = padding.top + ((height - padding.top - padding.bottom) / rows) * row + 4;
+    const value = maxPrice - ((maxPrice - minPrice) / rows) * row;
+    ctx.fillText(formatCompact(value, 6), width - 6, y);
+  }
+}
+
+function drawTimeLabels(ctx, visible, width, height, padding, step) {
+  ctx.fillStyle = "#5b656a";
+  ctx.font = '11px "Bahnschrift", sans-serif';
+  ctx.textAlign = "center";
+  const stride = Math.max(1, Math.floor(visible.length / 5));
+
+  for (let index = 0; index < visible.length; index += stride) {
+    const item = visible[index];
+    const x = padding.left + index * step + step / 2;
+    const date = new Date(item.epoch_ms);
+    const label = `${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")} ${String(date.getUTCHours()).padStart(2, "0")}:${String(date.getUTCMinutes()).padStart(2, "0")}`;
+    ctx.fillText(label, x, height - 6);
+  }
+}
+
+function updateChartSummary() {
+  if (!state.candles.length) {
+    setText("summaryPriceRange", "价格范围 -");
+    setText("summaryVolume", "累计成交量 0");
+    return;
+  }
+
+  const lows = state.candles.map((item) => item.low);
+  const highs = state.candles.map((item) => item.high);
+  const volumeSum = state.candles.reduce((sum, item) => sum + item.volume, 0);
+  setText("summaryPriceRange", `价格范围 ${formatCompact(Math.min(...lows), 6)} - ${formatCompact(Math.max(...highs), 6)}`);
+  setText("summaryVolume", `累计成交量 ${formatCompact(volumeSum, 2)}`);
+}
+
+function drawChart() {
+  const { ctx: priceCtx, width: priceWidth, height: priceHeight } = withDevicePixels(priceCanvas);
+  const { ctx: volumeCtx, width: volumeWidth, height: volumeHeight } = withDevicePixels(volumeCanvas);
+
+  priceCtx.clearRect(0, 0, priceWidth, priceHeight);
+  volumeCtx.clearRect(0, 0, volumeWidth, volumeHeight);
+
+  if (!state.candles.length) {
+    return;
+  }
+
+  const visibleCount = Math.min(state.candles.length, state.limit);
+  const maxStart = Math.max(0, state.candles.length - visibleCount);
+  state.viewStart = Math.min(state.viewStart, maxStart);
+  const visible = state.candles.slice(state.viewStart, state.viewStart + visibleCount);
+
+  if (!visible.length) {
+    return;
+  }
+
+  const pricePadding = { top: 16, right: 68, bottom: 12, left: 12 };
+  const volumePadding = { top: 10, right: 14, bottom: 24, left: 12 };
+  const chartWidth = priceWidth - pricePadding.left - pricePadding.right;
+  const chartHeight = priceHeight - pricePadding.top - pricePadding.bottom;
+  const volumeChartHeight = volumeHeight - volumePadding.top - volumePadding.bottom;
+  const minPrice = Math.min(...visible.map((item) => item.low));
+  const maxPrice = Math.max(...visible.map((item) => item.high));
+  const priceSpan = Math.max(maxPrice - minPrice, 1e-9);
+  const maxVolume = Math.max(...visible.map((item) => item.volume), 1);
+  const step = chartWidth / Math.max(visible.length, 1);
+  const candleWidth = Math.max(3, step * 0.64);
+
+  drawGrid(priceCtx, priceWidth, priceHeight, pricePadding);
+  drawGrid(volumeCtx, volumeWidth, volumeHeight, volumePadding, 3, 6);
+
+  visible.forEach((item, index) => {
+    const x = pricePadding.left + index * step + step / 2;
+    const color = item.close >= item.open ? "#17796c" : "#bb3f3f";
+    const wickTop = pricePadding.top + ((maxPrice - item.high) / priceSpan) * chartHeight;
+    const wickBottom = pricePadding.top + ((maxPrice - item.low) / priceSpan) * chartHeight;
+    const openY = pricePadding.top + ((maxPrice - item.open) / priceSpan) * chartHeight;
+    const closeY = pricePadding.top + ((maxPrice - item.close) / priceSpan) * chartHeight;
+    const bodyTop = Math.min(openY, closeY);
+    const bodyHeight = Math.max(Math.abs(closeY - openY), 1.5);
+
+    priceCtx.strokeStyle = color;
+    priceCtx.lineWidth = 1.25;
+    priceCtx.beginPath();
+    priceCtx.moveTo(x, wickTop);
+    priceCtx.lineTo(x, wickBottom);
+    priceCtx.stroke();
+
+    priceCtx.fillStyle = color;
+    priceCtx.fillRect(x - candleWidth / 2, bodyTop, candleWidth, bodyHeight);
+
+    const volumeBarHeight = (item.volume / maxVolume) * volumeChartHeight;
+    volumeCtx.fillStyle = item.close >= item.open ? "rgba(23, 121, 108, 0.72)" : "rgba(187, 63, 63, 0.72)";
+    volumeCtx.fillRect(x - candleWidth / 2, volumeHeight - volumePadding.bottom - volumeBarHeight, candleWidth, volumeBarHeight);
+  });
+
+  drawScaleLabels(priceCtx, minPrice, maxPrice, priceWidth, priceHeight, pricePadding);
+  drawTimeLabels(volumeCtx, visible, volumeWidth, volumeHeight, volumePadding, step);
+}
+
+function flushPendingBars() {
+  if (!state.pendingBars.length) {
+    return;
+  }
+
+  state.pendingBars.forEach((bar) => {
+    const last = state.candles[state.candles.length - 1];
+    if (last && last.epoch_ms === bar.epoch_ms) {
+      state.candles[state.candles.length - 1] = bar;
+    } else {
+      state.candles.push(bar);
+    }
+  });
+
+  state.pendingBars = [];
+  state.viewStart = Math.max(0, state.candles.length - Math.min(state.limit, state.candles.length));
+}
+
+function queueChartDraw() {
+  if (state.drawFrameId) {
+    return;
+  }
+
+  state.drawFrameId = window.requestAnimationFrame(() => {
+    state.drawFrameId = 0;
+    flushPendingBars();
+    drawChart();
+    updateChartSummary();
+  });
+}
+
+function updateModeSummary() {
+  if (state.viewMode === "live") {
+    modeSummaryTag.textContent = "实时模式";
+    modeSummaryTitle.textContent = state.liveEnabled
+      ? (state.liveConnected ? "当前正在接收实时流" : "当前是实时流模式")
+      : "实时模式尚未启用";
+
+    if (!state.liveEnabled) {
+      modeSummaryText.textContent = "这部分骨架已经接好，但当前没有开启实时数据源，所以页面只能使用历史样例模式。";
+    } else if (state.liveConnected) {
+      modeSummaryText.textContent = "页面已经连接到后端实时流，图表会随着 NautilusTrader bridge 推送的新数据持续更新。";
+    } else {
+      modeSummaryText.textContent = "你现在处在实时模式。点击“连接实时流”后，页面会开始接收 NautilusTrader bridge 推送的数据。";
+    }
+    return;
+  }
+
+  modeSummaryTag.textContent = "样例模式";
+  modeSummaryTitle.textContent = "当前是历史样例数据";
+  modeSummaryText.textContent = "这一模式读取仓库内置样例和 synthetic 数据，适合演示图表、缩放和平移，以及历史回放。";
+}
+
+function syncModeUi() {
+  const liveMode = state.viewMode === "live";
+  datasetSelect.disabled = liveMode;
+  intervalSelect.disabled = liveMode;
+  replaySpeedSelect.disabled = liveMode;
+  speedControlLabel.textContent = liveMode ? "实时流说明" : "回放速度";
+  replayButton.textContent = liveMode ? "连接实时流" : "开始回放";
+  interactionHint.textContent = liveMode
+    ? "实时模式从 NautilusTrader bridge 接收 WebSocket 推送，停止按钮只会断开当前页面的订阅，不会停止后台 bridge。"
+    : "滚轮缩放显示条数，按住鼠标左右拖动可平移图表。样例模式支持历史回放。";
+
+  if (liveMode) {
+    setText("metricLabelPrimary", "实时消息");
+    setText("metricLabelSecondary", "连接状态");
+    setText("metricLabelTertiary", "推送方式");
+    setText("renderStrategyValue", "NT WebSocket 推送");
+    replayButton.disabled = !state.liveEnabled;
+  } else {
+    setText("metricLabelPrimary", "回放进度");
+    setText("metricLabelSecondary", "发送频率");
+    setText("metricLabelTertiary", "渲染策略");
+    setText("renderStrategyValue", "按帧批量刷新");
+    replayButton.disabled = state.replayActive;
+  }
+
+  updateModeSummary();
+}
+
+function updateHistoricalMetrics() {
+  setText("replayProgress", `${state.replayRowsReceived} / ${state.replayRowsTotal}`);
+  setText("replayDelayValue", `${state.replayDelayMs} ms/条`);
+}
+
+function updateLiveMetrics(phaseText = null) {
+  setText("replayProgress", `${state.liveMessagesTotal} 条`);
+  setText("replayDelayValue", phaseText || (state.liveConnected ? "已连接" : "未连接"));
+}
+
+function updateView(payload) {
+  const { dataset, status } = payload;
+  state.previewRows = payload.preview || [];
+  setText("instrumentValue", dataset.instrument);
+  setText("venueValue", dataset.venue);
+  setText("sourceValue", `${translateSourceKind(dataset.source_kind)} / ${translateNativeKind(dataset.native_kind)}`);
+  setText("rowsValue", `${payload.summary.chart_rows} 条图表 / ${dataset.rows ?? payload.summary.chart_rows} 条数据`);
+  setText("datasetDescription", dataset.description || "");
+  setText("chartTitle", dataset.label);
+  setText("replayState", translateStreamState(status.connection_status || status.market_status || "idle"));
+  renderPreview(state.previewRows);
+  updateChartSummary();
+  queueChartDraw();
+}
+
+function resetHistoricalReplayState() {
+  state.replayRowsTotal = 0;
+  state.replayRowsReceived = 0;
+  updateHistoricalMetrics();
+}
+
+function resetLiveState() {
+  state.liveMessagesTotal = 0;
+  updateLiveMetrics("未连接");
+}
+
+function stopReplay(stateText = "空闲") {
+  state.closeState = stateText;
+  state.replayActive = false;
+  state.pendingBars = [];
+
+  if (state.replaySocket) {
+    state.replaySocket.close();
+    state.replaySocket = null;
+  }
+
+  stopButton.disabled = true;
+  replayButton.disabled = false;
+  setText("replayState", stateText);
+  updateModeSummary();
+}
+
+function disconnectLiveStream(stateText = "已断开") {
+  state.closeState = stateText;
+  state.liveConnected = false;
+  if (state.liveSocket) {
+    state.liveSocket.close();
+    state.liveSocket = null;
+  }
+  stopButton.disabled = true;
+  syncModeUi();
+  setText("replayState", stateText);
+  updateLiveMetrics(stateText);
+  updateModeSummary();
+}
+
+function stopActiveStream(stateText = "已停止") {
+  if (state.viewMode === "live") {
+    disconnectLiveStream(stateText);
+  } else {
+    stopReplay(stateText);
+  }
+}
+
+function stopAllStreams(stateText = "已停止") {
+  if (state.replaySocket || state.replayActive) {
+    stopReplay(stateText);
+  }
+  if (state.liveSocket || state.liveConnected) {
+    disconnectLiveStream(stateText);
+  }
+}
+
+async function loadHistoricalSeries() {
+  state.selectedDataset = datasetSelect.value;
+  state.interval = intervalSelect.value;
+  state.limit = clamp(Number(limitInput.value) || 240, 40, 500);
+  state.replayDelayMs = clamp(Number(replaySpeedSelect.value) || 180, 30, 3000);
+  limitInput.value = state.limit;
+
+  const payload = await fetchJson(`/api/series/${state.selectedDataset}?limit=${state.limit}&interval=${state.interval}`);
+  state.candles = payload.bars;
+  state.viewStart = Math.max(0, state.candles.length - Math.min(state.candles.length, state.limit));
+  updateView(payload);
+  updateHistoricalMetrics();
+}
+
+async function loadLiveSnapshot() {
+  state.limit = clamp(Number(limitInput.value) || 240, 40, 500);
+  limitInput.value = state.limit;
+
+  const payload = await fetchJson(`/api/live/snapshot?limit=${state.limit}`);
+  state.candles = payload.bars;
+  state.viewStart = Math.max(0, state.candles.length - Math.min(state.candles.length, state.limit));
+  updateView(payload);
+  updateLiveMetrics(payload.status.connection_status ? translateStreamState(payload.status.connection_status) : null);
+}
+
+async function loadCurrentMode() {
+  stopAllStreams("空闲");
+  if (state.viewMode === "live") {
+    await loadLiveSnapshot();
+    syncModeUi();
+    if (state.liveEnabled) {
+      connectLiveStream();
+    }
+    return;
+  } else {
+    await loadHistoricalSeries();
+  }
+  syncModeUi();
+}
+
+function startReplay() {
+  stopAllStreams("空闲");
+  stopReplay("连接中");
+  state.selectedDataset = datasetSelect.value;
+  state.interval = intervalSelect.value;
+  state.limit = clamp(Number(limitInput.value) || 240, 40, 500);
+  state.replayDelayMs = clamp(Number(replaySpeedSelect.value) || 180, 30, 3000);
+  state.replayActive = true;
+  state.candles = [];
+  state.previewRows = [];
+  state.pendingBars = [];
+  state.viewStart = 0;
+  resetHistoricalReplayState();
+  drawChart();
+  renderPreview([]);
+  updateChartSummary();
+
+  replayButton.disabled = true;
+  stopButton.disabled = false;
+  setText("replayState", "连接中");
+  updateModeSummary();
+
+  const url = new URL(`/ws/replay/${state.selectedDataset}`, window.location.origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("limit", String(state.limit));
+  url.searchParams.set("interval", state.interval);
+  url.searchParams.set("delay_ms", String(state.replayDelayMs));
+  state.replaySocket = new WebSocket(url);
+
+  state.replaySocket.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+
+    if (message.type === "status") {
+      const phase = message.payload.phase;
+      if (phase === "started") {
+        state.replayRowsTotal = Number(message.payload.rows) || 0;
+        state.replayRowsReceived = 0;
+        updateHistoricalMetrics();
+      }
+
+      if (phase === "completed") {
+        flushPendingBars();
+        drawChart();
+        updateChartSummary();
+        state.replayRowsReceived = state.replayRowsTotal;
+        state.replayActive = false;
+        updateHistoricalMetrics();
+        stopButton.disabled = true;
+        replayButton.disabled = false;
+        updateModeSummary();
+      }
+
+      setText("replayState", translateStreamState(phase));
+      return;
+    }
+
+    if (message.type === "bar") {
+      state.pendingBars.push(message.payload);
+      state.replayRowsReceived += 1;
+      updateHistoricalMetrics();
+      queueChartDraw();
+    }
+  };
+
+  state.replaySocket.onerror = () => {
+    stopReplay("连接失败");
+  };
+
+  state.replaySocket.onclose = () => {
+    const nextState = state.closeState || (state.replayActive ? "已断开" : document.getElementById("replayState").textContent);
+    state.replaySocket = null;
+    state.replayActive = false;
+    state.closeState = null;
+    stopButton.disabled = true;
+    replayButton.disabled = false;
+    setText("replayState", nextState);
+    updateModeSummary();
+  };
+}
+
+function handleLiveEvent(type, payload) {
+  if (type === "snapshot") {
+    state.candles = payload.bars || [];
+    state.previewRows = payload.preview || [];
+    state.viewStart = Math.max(0, state.candles.length - Math.min(state.candles.length, state.limit));
+    updateView(payload);
+    return;
+  }
+
+  if (type === "status") {
+    const phase = payload.phase || payload.connection_status || "idle";
+    setText("replayState", translateStreamState(phase));
+    updateLiveMetrics(translateStreamState(phase));
+    return;
+  }
+
+  state.liveMessagesTotal += 1;
+  updateLiveMetrics();
+
+  if (type === "bar") {
+    state.pendingBars.push(payload);
+    queueChartDraw();
+    return;
+  }
+
+  prependPreviewRow({ type, ...payload });
+
+  if (type === "instrument_status" && payload.action) {
+    setText("replayState", payload.action);
+    updateLiveMetrics(payload.action);
+  }
+}
+
+function connectLiveStream() {
+  if (!state.liveEnabled) {
+    setText("replayState", "未启用");
+    return;
+  }
+
+  stopAllStreams("空闲");
+  disconnectLiveStream("连接中");
+  stopButton.disabled = false;
+  setText("replayState", "连接中");
+  updateLiveMetrics("连接中");
+  updateModeSummary();
+
+  const url = new URL("/ws/live", window.location.origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("limit", String(state.limit));
+  state.liveSocket = new WebSocket(url);
+
+  state.liveSocket.onopen = () => {
+    state.liveConnected = true;
+    stopButton.disabled = false;
+    syncModeUi();
+    updateLiveMetrics("已连接");
+    updateModeSummary();
+  };
+
+  state.liveSocket.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    handleLiveEvent(message.type, message.payload);
+  };
+
+  state.liveSocket.onerror = () => {
+    disconnectLiveStream("连接失败");
+  };
+
+  state.liveSocket.onclose = () => {
+    const nextState = state.closeState || (state.liveConnected ? "已断开" : document.getElementById("replayState").textContent);
+    state.liveSocket = null;
+    state.liveConnected = false;
+    state.closeState = null;
+    stopButton.disabled = true;
+    syncModeUi();
+    setText("replayState", nextState);
+    updateLiveMetrics(nextState);
+    updateModeSummary();
+  };
+}
+
+function startPrimaryAction() {
+  if (state.viewMode === "live") {
+    connectLiveStream();
+  } else {
+    startReplay();
+  }
+}
+
+function bindInteraction() {
+  let dragging = false;
+  let lastX = 0;
+
+  const handleWheel = (event) => {
+    event.preventDefault();
+    if (!state.candles.length) {
+      return;
+    }
+
+    const next = event.deltaY < 0 ? state.limit - 20 : state.limit + 20;
+    state.limit = clamp(next, 40, 500);
+    limitInput.value = state.limit;
+    queueChartDraw();
+  };
+
+  const handleDown = (event) => {
+    dragging = true;
+    lastX = event.clientX;
+  };
+
+  const handleMove = (event) => {
+    if (!dragging || !state.candles.length) {
+      return;
+    }
+
+    const delta = event.clientX - lastX;
+    lastX = event.clientX;
+    const visibleCount = Math.min(state.candles.length, state.limit);
+    const rect = priceCanvas.getBoundingClientRect();
+    const step = rect.width / Math.max(visibleCount, 1);
+    const shift = Math.round(delta / Math.max(step, 1));
+    state.viewStart = clamp(state.viewStart - shift, 0, Math.max(0, state.candles.length - visibleCount));
+    queueChartDraw();
+  };
+
+  const handleUp = () => {
+    dragging = false;
+  };
+
+  [priceCanvas, volumeCanvas].forEach((canvas) => {
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
+    canvas.addEventListener("pointerdown", handleDown);
+  });
+
+  window.addEventListener("pointermove", handleMove);
+  window.addEventListener("pointerup", handleUp);
+}
+
+async function init() {
+  const [status, datasets] = await Promise.all([
+    fetchJson("/api/status"),
+    fetchJson("/api/datasets"),
+  ]);
+
+  setText("serviceStatus", translateServiceStatus(status.service_status));
+  setText("feedMode", translateFeedMode(status.feed_mode));
+  setText("engineStatus", translateEngineStatus(status.engine_status));
+
+  state.datasets = datasets;
+  state.liveEnabled = Boolean(status.live && status.live.enabled);
+  state.liveAvailable = Boolean(status.live && status.live.available);
+  state.replayDelayMs = clamp(Number(replaySpeedSelect.value) || 180, 30, 3000);
+  populateDatasets(datasets);
+
+  if (!state.liveEnabled) {
+    viewModeSelect.options[1].disabled = true;
+  }
+
+  datasetSelect.value = status.default_dataset;
+  state.selectedDataset = status.default_dataset;
+
+  resetHistoricalReplayState();
+  resetLiveState();
+  syncModeUi();
+  await loadCurrentMode();
+  bindInteraction();
+}
+
+loadButton.addEventListener("click", loadCurrentMode);
+replayButton.addEventListener("click", startPrimaryAction);
+stopButton.addEventListener("click", () => stopActiveStream("已停止"));
+datasetSelect.addEventListener("change", loadCurrentMode);
+intervalSelect.addEventListener("change", loadCurrentMode);
+limitInput.addEventListener("change", loadCurrentMode);
+replaySpeedSelect.addEventListener("change", () => {
+  state.replayDelayMs = clamp(Number(replaySpeedSelect.value) || 180, 30, 3000);
+  updateHistoricalMetrics();
+});
+viewModeSelect.addEventListener("change", async () => {
+  state.viewMode = viewModeSelect.value;
+  syncModeUi();
+  if (state.viewMode === "live") {
+    resetLiveState();
+  } else {
+    resetHistoricalReplayState();
+  }
+  await loadCurrentMode();
+});
+window.addEventListener("resize", queueChartDraw);
+
+init().catch((error) => {
+  console.error(error);
+  setText("chartTitle", "加载数据失败");
+  setText("replayState", "连接失败");
+});

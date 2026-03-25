@@ -1,0 +1,22 @@
+{
+  "catalog_status": {
+    "catalog_count": 1,
+    "catalogs": [
+      {
+        "path": "D:\\NautilusTrader\\catalog",
+        "name": "catalog"
+      }
+    ]
+  },
+  "datasets": [
+    {
+      "dataset_id": "nt_catalog_catalog_eurusd_sim_quotes",
+      "label": "EURUSD.SIM NT Catalog Quotes",
+      "native_kind": "quotes",
+      "instrument": "EURUSD.SIM",
+      "venue": "SIM",
+      "description": "Local NautilusTrader catalog data from D:\\NautilusTrader\\catalog",
+      "catalog_path": "D:\\NautilusTrader\\catalog"
+    }
+  ]
+}
