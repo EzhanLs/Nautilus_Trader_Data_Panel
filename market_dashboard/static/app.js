@@ -9,6 +9,7 @@ const state = {
   liveEnabled: false,
   candles: [],
   previewRows: [],
+  pendingPreviewRows: [],
   replaySocket: null,
   liveSocket: null,
   replayActive: false,
@@ -20,9 +21,22 @@ const state = {
   pendingBars: [],
   viewStart: 0,
   drawFrameId: 0,
+  drawTimerId: 0,
+  lastDrawAt: 0,
+  chartSummaryDirty: false,
+  liveUiFrameId: 0,
+  liveUiTimerId: 0,
+  lastLiveUiAt: 0,
+  liveMetricsDirty: false,
+  latestLivePhaseText: null,
 };
 
 const canvasCache = new WeakMap();
+const MAX_DEVICE_PIXEL_RATIO = 2;
+const LIVE_CHART_MIN_INTERVAL_MS = 33;
+const LIVE_UI_MIN_INTERVAL_MS = 80;
+const LIVE_CANDLE_BUFFER_MIN = 2000;
+const LIVE_CANDLE_BUFFER_MULTIPLIER = 8;
 
 const priceCanvas = document.getElementById("priceCanvas");
 const volumeCanvas = document.getElementById("volumeCanvas");
@@ -41,7 +55,7 @@ const modeSummaryTitle = document.getElementById("modeSummaryTitle");
 const modeSummaryText = document.getElementById("modeSummaryText");
 
 function withDevicePixels(canvas) {
-  const ratio = window.devicePixelRatio || 1;
+  const ratio = Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO);
   const rect = canvas.getBoundingClientRect();
   const width = Math.max(1, Math.floor(rect.width));
   const height = Math.max(1, Math.floor(rect.height));
@@ -425,57 +439,115 @@ function populateDatasets(datasets) {
 function renderPreview(rows) {
   const head = document.getElementById("previewHead");
   const body = document.getElementById("previewBody");
-  head.innerHTML = "";
-  body.innerHTML = "";
+  const headFragment = document.createDocumentFragment();
+  const bodyFragment = document.createDocumentFragment();
 
-  if (!rows.length) {
+  if (rows.length) {
+    const columns = Object.keys(rows[0]);
+    const headRow = document.createElement("tr");
+    columns.forEach((column) => {
+      const th = document.createElement("th");
+      th.textContent = translatePreviewColumn(column);
+      headRow.appendChild(th);
+    });
+    headFragment.appendChild(headRow);
+
+    rows.forEach((row) => {
+      const tr = document.createElement("tr");
+      columns.forEach((column) => {
+        const td = document.createElement("td");
+        td.textContent = formatPreviewValue(column, row[column]);
+        tr.appendChild(td);
+      });
+      bodyFragment.appendChild(tr);
+    });
+  }
+
+  head.replaceChildren(headFragment);
+  body.replaceChildren(bodyFragment);
+}
+
+function flushPendingPreviewRows() {
+  if (!state.pendingPreviewRows.length) {
     return;
   }
 
-  const columns = Object.keys(rows[0]);
-  const headRow = document.createElement("tr");
-  columns.forEach((column) => {
-    const th = document.createElement("th");
-    th.textContent = translatePreviewColumn(column);
-    headRow.appendChild(th);
-  });
-  head.appendChild(headRow);
-
-  rows.forEach((row) => {
-    const tr = document.createElement("tr");
-    columns.forEach((column) => {
-      const td = document.createElement("td");
-      td.textContent = formatPreviewValue(column, row[column]);
-      tr.appendChild(td);
-    });
-    body.appendChild(tr);
-  });
+  const incomingRows = state.pendingPreviewRows.slice().reverse();
+  state.pendingPreviewRows = [];
+  state.previewRows = incomingRows.concat(state.previewRows).slice(0, 20);
+  renderPreview(state.previewRows);
 }
 
-function prependPreviewRow(row) {
-  state.previewRows = [row, ...state.previewRows].slice(0, 20);
-  renderPreview(state.previewRows);
+function cancelScheduledLiveUi() {
+  if (state.liveUiFrameId) {
+    window.cancelAnimationFrame(state.liveUiFrameId);
+    state.liveUiFrameId = 0;
+  }
+  if (state.liveUiTimerId) {
+    window.clearTimeout(state.liveUiTimerId);
+    state.liveUiTimerId = 0;
+  }
+  state.liveMetricsDirty = false;
+  state.latestLivePhaseText = null;
+}
+
+function runLiveUiFrame() {
+  state.liveUiFrameId = 0;
+  state.liveUiTimerId = 0;
+  flushPendingPreviewRows();
+  if (state.liveMetricsDirty) {
+    updateLiveMetrics(state.latestLivePhaseText);
+  }
+  state.liveMetricsDirty = false;
+  state.latestLivePhaseText = null;
+  state.lastLiveUiAt = window.performance.now();
+}
+
+function queueLiveUiRender({ previewRow = null, phaseText = undefined } = {}) {
+  if (previewRow) {
+    state.pendingPreviewRows.push(previewRow);
+  }
+
+  state.liveMetricsDirty = true;
+  if (phaseText !== undefined) {
+    state.latestLivePhaseText = phaseText;
+  }
+
+  if (state.liveUiFrameId || state.liveUiTimerId) {
+    return;
+  }
+
+  const elapsed = window.performance.now() - state.lastLiveUiAt;
+  if (elapsed < LIVE_UI_MIN_INTERVAL_MS) {
+    state.liveUiTimerId = window.setTimeout(() => {
+      state.liveUiTimerId = 0;
+      if (!state.liveUiFrameId) {
+        state.liveUiFrameId = window.requestAnimationFrame(runLiveUiFrame);
+      }
+    }, LIVE_UI_MIN_INTERVAL_MS - elapsed);
+    return;
+  }
+
+  state.liveUiFrameId = window.requestAnimationFrame(runLiveUiFrame);
 }
 
 function drawGrid(ctx, width, height, padding, rows = 5, cols = 6) {
   ctx.strokeStyle = "rgba(24, 33, 38, 0.08)";
   ctx.lineWidth = 1;
+  ctx.beginPath();
 
   for (let row = 0; row <= rows; row += 1) {
     const y = padding.top + ((height - padding.top - padding.bottom) / rows) * row;
-    ctx.beginPath();
     ctx.moveTo(padding.left, y);
     ctx.lineTo(width - padding.right, y);
-    ctx.stroke();
   }
 
   for (let col = 0; col <= cols; col += 1) {
     const x = padding.left + ((width - padding.left - padding.right) / cols) * col;
-    ctx.beginPath();
     ctx.moveTo(x, padding.top);
     ctx.lineTo(x, height - padding.bottom);
-    ctx.stroke();
   }
+  ctx.stroke();
 }
 
 function drawScaleLabels(ctx, minPrice, maxPrice, width, height, padding) {
@@ -513,11 +585,33 @@ function updateChartSummary() {
     return;
   }
 
-  const lows = state.candles.map((item) => item.low);
-  const highs = state.candles.map((item) => item.high);
-  const volumeSum = state.candles.reduce((sum, item) => sum + item.volume, 0);
-  setText("summaryPriceRange", `价格范围 ${formatCompact(Math.min(...lows), 6)} - ${formatCompact(Math.max(...highs), 6)}`);
+  let minPrice = Number.POSITIVE_INFINITY;
+  let maxPrice = Number.NEGATIVE_INFINITY;
+  let volumeSum = 0;
+
+  for (const item of state.candles) {
+    minPrice = Math.min(minPrice, item.low);
+    maxPrice = Math.max(maxPrice, item.high);
+    volumeSum += item.volume;
+  }
+
+  setText("summaryPriceRange", `价格范围 ${formatCompact(minPrice, 6)} - ${formatCompact(maxPrice, 6)}`);
   setText("summaryVolume", `累计成交量 ${formatCompact(volumeSum, 2)}`);
+}
+
+function trimLiveCandles() {
+  if (state.viewMode !== "live") {
+    return;
+  }
+
+  const maxCandles = Math.max(LIVE_CANDLE_BUFFER_MIN, state.limit * LIVE_CANDLE_BUFFER_MULTIPLIER);
+  if (state.candles.length <= maxCandles) {
+    return;
+  }
+
+  const dropCount = state.candles.length - maxCandles;
+  state.candles = state.candles.slice(dropCount);
+  state.viewStart = Math.max(0, state.viewStart - dropCount);
 }
 
 function drawChart() {
@@ -545,10 +639,17 @@ function drawChart() {
   const chartWidth = priceWidth - pricePadding.left - pricePadding.right;
   const chartHeight = priceHeight - pricePadding.top - pricePadding.bottom;
   const volumeChartHeight = volumeHeight - volumePadding.top - volumePadding.bottom;
-  const minPrice = Math.min(...visible.map((item) => item.low));
-  const maxPrice = Math.max(...visible.map((item) => item.high));
+  let minPrice = Number.POSITIVE_INFINITY;
+  let maxPrice = Number.NEGATIVE_INFINITY;
+  let maxVolume = 1;
+
+  for (const item of visible) {
+    minPrice = Math.min(minPrice, item.low);
+    maxPrice = Math.max(maxPrice, item.high);
+    maxVolume = Math.max(maxVolume, item.volume);
+  }
+
   const priceSpan = Math.max(maxPrice - minPrice, 1e-9);
-  const maxVolume = Math.max(...visible.map((item) => item.volume), 1);
   const step = chartWidth / Math.max(visible.length, 1);
   const candleWidth = Math.max(3, step * 0.64);
 
@@ -586,33 +687,69 @@ function drawChart() {
 
 function flushPendingBars() {
   if (!state.pendingBars.length) {
-    return;
+    return false;
   }
 
-  state.pendingBars.forEach((bar) => {
+  for (const bar of state.pendingBars) {
     const last = state.candles[state.candles.length - 1];
     if (last && last.epoch_ms === bar.epoch_ms) {
       state.candles[state.candles.length - 1] = bar;
     } else {
       state.candles.push(bar);
     }
-  });
+  }
 
   state.pendingBars = [];
+  trimLiveCandles();
   state.viewStart = Math.max(0, state.candles.length - Math.min(state.limit, state.candles.length));
+  return true;
 }
 
-function queueChartDraw() {
+function cancelScheduledChartDraw() {
   if (state.drawFrameId) {
+    window.cancelAnimationFrame(state.drawFrameId);
+    state.drawFrameId = 0;
+  }
+  if (state.drawTimerId) {
+    window.clearTimeout(state.drawTimerId);
+    state.drawTimerId = 0;
+  }
+  state.chartSummaryDirty = false;
+}
+
+function runChartDraw() {
+  state.drawFrameId = 0;
+  state.drawTimerId = 0;
+  const changed = flushPendingBars();
+  drawChart();
+  if (changed || state.chartSummaryDirty) {
+    updateChartSummary();
+  }
+  state.chartSummaryDirty = false;
+  state.lastDrawAt = window.performance.now();
+}
+
+function queueChartDraw(summaryDirty = false) {
+  state.chartSummaryDirty = state.chartSummaryDirty || summaryDirty;
+
+  if (state.drawFrameId || state.drawTimerId) {
     return;
   }
 
-  state.drawFrameId = window.requestAnimationFrame(() => {
-    state.drawFrameId = 0;
-    flushPendingBars();
-    drawChart();
-    updateChartSummary();
-  });
+  const minInterval = state.viewMode === "live" ? LIVE_CHART_MIN_INTERVAL_MS : 0;
+  const elapsed = window.performance.now() - state.lastDrawAt;
+
+  if (minInterval > 0 && elapsed < minInterval) {
+    state.drawTimerId = window.setTimeout(() => {
+      state.drawTimerId = 0;
+      if (!state.drawFrameId) {
+        state.drawFrameId = window.requestAnimationFrame(runChartDraw);
+      }
+    }, minInterval - elapsed);
+    return;
+  }
+
+  state.drawFrameId = window.requestAnimationFrame(runChartDraw);
 }
 
 function updateModeSummary() {
@@ -652,7 +789,7 @@ function syncModeUi() {
     setText("metricLabelPrimary", "实时消息数");
     setText("metricLabelSecondary", "连接状态");
     setText("metricLabelTertiary", "数据来源");
-    setText("renderStrategyValue", "NT 事件推送");
+    setText("renderStrategyValue", "帧合并 + 批量刷新");
     replayButton.disabled = !state.liveEnabled;
   } else {
     setText("metricLabelPrimary", "回放进度");
@@ -676,14 +813,14 @@ function updateLiveMetrics(phaseText = null) {
 }
 
 function updateView(payload) {
-  const { dataset, status } = payload;
+  const { dataset } = payload;
   state.previewRows = payload.preview || [];
+  state.pendingPreviewRows = [];
   updateStatusCards(payload);
   setText("datasetDescription", translateDatasetDescription(dataset.description));
   setText("chartTitle", translateDatasetLabel(dataset.label));
   renderPreview(state.previewRows);
-  updateChartSummary();
-  queueChartDraw();
+  queueChartDraw(true);
 }
 
 function resetHistoricalReplayState() {
@@ -694,6 +831,9 @@ function resetHistoricalReplayState() {
 
 function resetLiveState() {
   state.liveMessagesTotal = 0;
+  state.pendingPreviewRows = [];
+  state.liveMetricsDirty = false;
+  state.latestLivePhaseText = null;
   updateLiveMetrics("未连接");
 }
 
@@ -701,6 +841,7 @@ function stopReplay(stateText = "空闲") {
   state.closeState = stateText;
   state.replayActive = false;
   state.pendingBars = [];
+  cancelScheduledChartDraw();
 
   if (state.replaySocket) {
     state.replaySocket.close();
@@ -716,6 +857,10 @@ function stopReplay(stateText = "空闲") {
 function disconnectLiveStream(stateText = "已关闭") {
   state.closeState = stateText;
   state.liveConnected = false;
+  state.pendingBars = [];
+  state.pendingPreviewRows = [];
+  cancelScheduledChartDraw();
+  cancelScheduledLiveUi();
   if (state.liveSocket) {
     state.liveSocket.close();
     state.liveSocket = null;
@@ -752,6 +897,7 @@ async function loadHistoricalSeries() {
   limitInput.value = state.limit;
 
   const payload = await fetchJson(`/api/series/${state.selectedDataset}?limit=${state.limit}&interval=${state.interval}`);
+  state.pendingBars = [];
   state.candles = payload.bars;
   state.viewStart = Math.max(0, state.candles.length - Math.min(state.candles.length, state.limit));
   updateView(payload);
@@ -763,6 +909,7 @@ async function loadLiveSnapshot() {
   limitInput.value = state.limit;
 
   const payload = await fetchJson(`/api/live/snapshot?limit=${state.limit}`);
+  state.pendingBars = [];
   state.candles = payload.bars;
   state.viewStart = Math.max(0, state.candles.length - Math.min(state.candles.length, state.limit));
   updateView(payload);
@@ -794,8 +941,11 @@ function startReplay() {
   state.replayActive = true;
   state.candles = [];
   state.previewRows = [];
+  state.pendingPreviewRows = [];
   state.pendingBars = [];
   state.viewStart = 0;
+  cancelScheduledChartDraw();
+  cancelScheduledLiveUi();
   resetHistoricalReplayState();
   drawChart();
   renderPreview([]);
@@ -844,7 +994,7 @@ function startReplay() {
       state.pendingBars.push(message.payload);
       state.replayRowsReceived += 1;
       updateHistoricalMetrics();
-      queueChartDraw();
+      queueChartDraw(true);
     }
   };
 
@@ -868,6 +1018,7 @@ function handleLiveEvent(type, payload) {
   if (type === "snapshot") {
     state.candles = payload.bars || [];
     state.previewRows = payload.preview || [];
+    state.pendingPreviewRows = [];
     state.viewStart = Math.max(0, state.candles.length - Math.min(state.candles.length, state.limit));
     updateView(payload);
     return;
@@ -876,25 +1027,26 @@ function handleLiveEvent(type, payload) {
   if (type === "status") {
     const phase = payload.phase || payload.connection_status || "idle";
     setReplayState(translateStreamState(phase));
-    updateLiveMetrics(translateStreamState(phase));
+    queueLiveUiRender({ phaseText: translateStreamState(phase) });
     return;
   }
 
   state.liveMessagesTotal += 1;
-  updateLiveMetrics();
+  queueLiveUiRender();
 
   if (type === "bar") {
     state.pendingBars.push(payload);
-    queueChartDraw();
+    queueChartDraw(true);
     return;
   }
 
-  prependPreviewRow({ type, ...payload });
-
   if (type === "instrument_status" && payload.action) {
     setReplayState(payload.action);
-    updateLiveMetrics(payload.action);
+    queueLiveUiRender({ previewRow: { type, ...payload }, phaseText: payload.action });
+    return;
   }
+
+  queueLiveUiRender({ previewRow: { type, ...payload } });
 }
 
 function connectLiveStream() {
@@ -1052,7 +1204,7 @@ viewModeSelect.addEventListener("change", async () => {
   }
   await loadCurrentMode();
 });
-window.addEventListener("resize", queueChartDraw);
+window.addEventListener("resize", () => queueChartDraw(false));
 
 init().catch((error) => {
   console.error(error);

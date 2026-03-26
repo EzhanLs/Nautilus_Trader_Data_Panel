@@ -1,3 +1,6 @@
 fastapi
 uvicorn[standard]
 httpx
+numpy
+pandas
+pyarrow
