@@ -85,6 +85,23 @@ $env:NT_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe)
 - 当前演示和开发默认直接在本机 Python 环境运行。
 - 仓库中的 `NautilusTrader_main/nautilus_trader/.docker/` 属于上游 NautilusTrader 工程，不是当前 dashboard 的启动前置条件。
 
+### NautilusTrader 依赖说明
+
+- 本项目核心交付为 `market_dashboard/`，`NautilusTrader` 属于上游依赖，不建议默认将整个 `NautilusTrader_main/` 源码目录随本项目一起提交。
+- 推荐做法是：
+  - 复用已有的 NautilusTrader Python 环境
+  - 或在文档中明确依赖来源、版本和解释器路径
+  - 而不是把整个上游框架代码直接 vendoring 到当前交付里
+- 以下能力依赖可用的 NautilusTrader 环境：
+  - 读取真实 NT Catalog
+  - 运行 Binance 实时桥接
+  - 接入真实 NT runtime 输出
+- 以下能力通常不依赖完整的 NautilusTrader 源码目录一起提交：
+  - dashboard 前端页面与 FastAPI 服务本身
+  - 历史样例数据展示
+  - 本地 demo 实时演示
+- 如果必须固定上游版本，建议在 README 中注明对应仓库地址与 commit，或使用子模块 / 独立 fork，而不是把整份上游源码混入当前业务提交。
+
 ### 一键启动脚本
 
 - 历史模式：
